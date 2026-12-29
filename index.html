@@ -2136,7 +2136,7 @@
 
         function isSectionHeadingLine(line) {
             const cleaned = line.replace(/\|/g, ' ').replace(/\s+/g, ' ').trim();
-            if (cleaned.length < 4 || cleaned.length > 78) return false;
+            if (cleaned.length < 4 || cleaned.length > 160) return false;
             if (/\b(BIN|BINTI|A\/L|A\/P|S\/O|D\/O)\b/i.test(cleaned)) return false;
             if (/\b01\d[\s\-]?\d{3,4}/.test(cleaned)) return false;
             if (/^\d{1,3}[.)]/.test(cleaned) && /\b(DG|N\d|C\d|H\d)\b/i.test(cleaned)) return false;
@@ -2145,7 +2145,7 @@
         }
 
         function formatHeadingClean(line) {
-            return line.replace(/\|/g, ' ').replace(/[:;]+$/, '').replace(/\s+/g, ' ').trim().slice(0, 56);
+            return line.replace(/\|/g, ' ').replace(/[:;]+$/, '').replace(/\s+/g, ' ').trim();
         }
 
         // Kesan calon nama daripada satu sel/baris (termasuk bila dipisahkan oleh koma/titik koma)
@@ -2160,7 +2160,7 @@
                 } else if (isMasterRosterLine && isValidCleanedPersonName(name, false)) {
                     // Hanya terima nama tanpa bin/binti jika berada dalam jadual Senarai Nama Guru / bergred KPM / ada gelaran jelas
                     const hasCue = HONORIFIC_RX.test(part.replace(/^\d{1,3}[.)\]]\s*/, '')) || /^\d{1,3}[.)\]]\s*/.test(part);
-                    if (hasCue) out.push({ name: toTitleCase(name), roleHint, isRosterVerified: true });
+                    if (hasCue || (isMasterRosterLine && !isSectionHeadingLine(name) && /^[A-Z a-z.]+$/.test(name))) out.push({ name: toTitleCase(name), roleHint, isRosterVerified: true });
                 }
             }
             return out;
@@ -2224,7 +2224,7 @@
             // ---------- PASS 1: BINA SENARAI WARGA INDUK (MASTER ROSTER) ----------
             linesByPage.forEach((lines, pIdx) => {
                 const pageHead = (rawPages[pIdx] || '').slice(0, 420);
-                const isRosterPage = /SENARAI\s+NAMA\s+(?:GURU|WARGA|STAF|AKP|KAKITANGAN)|DIREKTORI\s+(?:GURU|WARGA)|PROFIL\s+(?:GURU|STAF)/i.test(pageHead);
+                const isRosterPage = /SENARAI\s+(?:NAMA\s+)?(?:GURU|WARGA|STAF|AKP|KAKITANGAN|ANGGOTA KUMPULAN PELAKSANA)|DIREKTORI\s+(?:GURU|WARGA)|PROFIL\s+(?:GURU|STAF)/i.test(pageHead);
                 
 
                 lines.forEach(line => {
@@ -2247,29 +2247,24 @@
                     if (!resolveExistingStaffRecord(c.name, staffList)) getOrCreateStaff(c.name, cell, c.isRosterVerified, gradeRx.test(line));
                 }
             }
-            let activeChapterDomain = 'Pentadbiran';
+            let activeChapterDomain = null;
+            let carriedHeading = '';
             const roleRx = /\b(PENGERUSI|TIMBALAN|NAIB|SETIAUSAHA|SU|S\/U|PENOLONG|PENYELARAS|KETUA|BENDAHARI|JURUAUDIT|PENASIHAT|PEMERIKSA|AUDIT|PELUPUSAN|AJK|AHLI|GURU\s+(?:DATA|MEDIA|PERPUSTAKAAN|PENGAWAS|KELAS|TINGKATAN)|GPK|GKMP|GPM|KAUNSELOR|PEGAWAI\s+ASET|JADUAL\s+WAKTU|PENGETUA|GURU\s+BESAR)\b/i;
 
             linesByPage.forEach((lines, pIdx) => {
                 const pageHead = (rawPages[pIdx] || '').slice(0, 420);
                 const pageTextUpper = pageHead.toUpperCase();
 
-                // Kemas kini bab aktif apabila muka surat memulakan bahagian baharu
-                const chapterMatch = pageHead.match(/\b(?:BAB\s*0?[1-9]|PENGURUSAN\s+(?:PENTADBIRAN|KURIKULUM|HAL\s+EHWAL\s+MURID|HEM|KOKURIKULUM)|HAL\s+EHWAL\s+MURID)\b.{0,45}/i);
-                if (chapterMatch) {
-                    const d = detectDomainStrict(chapterMatch[0]);
-                    if (d) activeChapterDomain = d;
-                } else {
-                    const hd = detectDomainStrict(pageHead.slice(0, 180));
-                    if (hd) activeChapterDomain = hd;
-                }
+                const tocPage = /ISI\s+KANDUNGAN/i.test(pageHead);
+                const chapter = lines.slice(0,8).map(l=>l.replace(/\|/g,' ').trim().match(/^(?:BAB\s*\d+\s*[:.\-–—]?\s*)?(?:PENGURUSAN\s+)?(PENTADBIRAN|KURIKULUM|HAL EHWAL MURID|HEM|KOKURIKULUM)\s*$/i)).find(Boolean);
+                if (!tocPage && chapter) { const d=detectDomainStrict(chapter[1]); if(d!==activeChapterDomain){activeChapterDomain=d; carriedHeading='';} }
 
-                const isListOnlyPage = /SENARAI\s+NAMA\s+(?:GURU|WARGA|STAF|AKP|KAKITANGAN)|DIREKTORI\s+(?:GURU|WARGA)|ISI\s+KANDUNGAN|UCAPAN\s+PENGETUA|PERUTUSAN\s+GURU\s+BESAR|BIODATA/i.test(pageTextUpper);
+                const isListOnlyPage = /SENARAI\s+(?:NAMA\s+)?(?:GURU|WARGA|STAF|AKP|KAKITANGAN|ANGGOTA KUMPULAN PELAKSANA)|DIREKTORI\s+(?:GURU|WARGA)|ISI\s+KANDUNGAN|UCAPAN\s+PENGETUA|PERUTUSAN\s+GURU\s+BESAR|BIODATA/i.test(pageTextUpper);
                 const isDutyPage = /JADUAL\s+GURU\s+BERTUGAS|BERTUGAS\s+MINGGUAN/i.test(pageTextUpper);
                 const isClassTeacherPage = /GURU\s+(?:KELAS|TINGKATAN)\b/i.test(pageTextUpper);
                 const isSignatureLineRx = /\b(DISEDIAKAN\s+OLEH|DISEMAK\s+OLEH|DISAHKAN\s+OLEH|TANDATANGAN)\b/i;
 
-                let currentHeading = '';
+                let currentHeading = carriedHeading;
                 let lastRoleSnippet = '';
                 let lastRoleAge = 99;
                 let inSignatureBlock = false;
@@ -2283,13 +2278,14 @@
                         inSignatureBlock = true;
                     }
 
-                    if (isSectionHeadingLine(line) && !roleRx.test(lineClean)) {
+                    if (tocPage) return;
+                    if (/^(?:BAB\s*\d+\s*[:.\-–—]?\s*)?(?:PENGURUSAN\s+)?(?:PENTADBIRAN|KURIKULUM|HAL EHWAL MURID|HEM|KOKURIKULUM)$/i.test(lineClean)) return;
+                    if (isSectionHeadingLine(line) && (!roleRx.test(lineClean) || /^(?:\d+(?:\.\d+)*\s+)?(?:JAWATANKUASA|PANITIA|UNIT|KELAB|PERSATUAN)\b/i.test(lineClean)) && !extractCandidatesFromSegment(lineClean,false).length && !/\b(?:EN|PN|CG|CIKGU)\.?\s+[A-Z]/i.test(lineClean)) {
                         headingRow = lIdx;
-                        currentHeading = formatHeadingClean(line);
+                        currentHeading = carriedHeading = formatHeadingClean(line);
                         lastRoleSnippet = '';
                         lastRoleAge = 99;
-                        const hd = detectDomainStrict(currentHeading);
-                        if (hd && !isListOnlyPage) activeChapterDomain = hd;
+
                     } else {
                         lastRoleAge++;
                     }
@@ -2386,10 +2382,7 @@
                             ? rm.roleHint
                             : (hasExplicitRole ? combinedRowRole : (lastRoleAge <= 12 ? lastRoleSnippet : ''));
 
-                        const domain = detectDomainStrict(currentHeading)
-                            || detectDomainStrict(effectiveRoleText)
-                            || detectDomainStrict(lineClean)
-                            || activeChapterDomain;
+                        const domain = activeChapterDomain || detectDomainStrict(currentHeading) || 'Lain';
 
                         if (!effectiveRoleText && roleRx.test(lineClean)) effectiveRoleText = lineClean;
                         if (!effectiveRoleText && !currentHeading) return;
@@ -2402,8 +2395,9 @@
                         }
 
                         const roleDetail = effectiveRoleText.replace(/\s+/g,' ').trim();
-                        const unitPart = currentHeading || roleDetail || `${domain} (M/S ${pIdx + 1})`;
-                        const cleanTitle = `${rt.label} — ${unitPart}`.slice(0, 88);
+                        const unitPart = currentHeading;
+                        if (!unitPart) {ref.status='Tajuk perlu semakan';return;}
+                        const cleanTitle = unitPart;
                         const evidence = lineClean.slice(0, 110);
                         // Generic chapter headings are not enough to deduplicate across pages.
                         const specific = currentHeading && !/^(?:BAB\s*\d+|PENGURUSAN\s+(?:KURIKULUM|HEM|KOKURIKULUM|PENTADBIRAN))$/i.test(currentHeading);
@@ -2416,6 +2410,7 @@
                             rec.tasks.push({
                                 id: uid('t'),
                                 title: cleanTitle,
+                                actualRole: roleDetail,
                                 domain,
                                 tier: rt.tier,
                                 page: pIdx + 1,
@@ -2428,7 +2423,7 @@
             });
 
             // Bersihkan medan dalaman & buang calon tidak sah jika terlalu ramai hingar
-            deepKokoScan(staffList, linesByPage);
+            // V9: independent keyword scan disabled to preserve chapter boundaries.
             let finalList = autoMergeIdentities(staffList).staff.map(r => {
                 r.rosterVerified = Boolean(r._rosterVerified || r.rosterVerified);
                 delete r._key;
@@ -2439,7 +2434,7 @@
             });
 
             if (finalList.length > 140) {
-                finalList = finalList.filter(r => r.tasks.length >= 1 || r.grade !== '—' || r.isClassTeacher || (r.nameReferences || []).length > 0);
+                finalList = finalList.filter(r => r.rosterVerified || r.tasks.length >= 1 || r.grade !== '—' || r.isClassTeacher || (r.nameReferences || []).length > 0);
             }
 
             finalList.sort((a, b) => a.name.localeCompare(b.name));
@@ -2518,7 +2513,7 @@
         function rescanWeightV8(){
             const pages=state.pdfLinesIndex;
             if(!Array.isArray(pages)||!pages.length){showToast('Muat naik PDF dahulu untuk imbas semula.','info');return;}
-            const count=deepKokoScan(state.staff,pages);autoMergeCurrentStaff();saveWorkspaceLocal();updateChrome();renderWeightModule();showToast(count+' tugas kokurikulum tambahan dikesan.','success');
+            if(!confirm('Imbas semula PDF? Pembetulan manual mungkin hilang.'))return; state.staff=parseStaffAndTasksFromPages(state.pdfRawTextIndex,pages);saveWorkspaceLocal();updateChrome();renderWeightModule();showToast('Imbasan semula V9 selesai.','success');
         }
         function autoMergeCurrentStaff(){
             const result=autoMergeIdentities(state.staff);
@@ -2749,6 +2744,7 @@
                     tasks: Array.isArray(s.tasks) ? s.tasks.map(t => ({
                         id: t.id || uid('t'),
                         title: String(t.title || 'Tugas'),
+                        actualRole: String(t.actualRole || ''),
                         domain: DOMAIN_META[t.domain] ? t.domain : 'Pentadbiran',
                         tier: Math.max(1, Math.min(7, Number(t.tier) || 7)),
                         customPoints: (t.customPoints === null || t.customPoints === undefined || t.customPoints === '') ? null : Number(t.customPoints),
@@ -3865,9 +3861,9 @@
                 ${s.house && s.house !== '—' ? `<span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-white/15">Rumah ${escapeHtml(s.house)}</span>` : ''}`;
             document.getElementById('modal-footer-meta').textContent = `${state.meta.schoolName || 'i-BPS'} • Purata Guru: ${fmtPts(avg)} mata`;
 
-            const domOrder = ['Pentadbiran', 'Kurikulum', 'HEM', 'Kokurikulum', 'Lain'];
+            const domOrder = ['Pentadbiran', 'Kurikulum', 'HEM', 'Kokurikulum', 'Lain'].sort((a,b)=>Math.min(Infinity,...(s.tasks||[]).filter(t=>t.domain===a).map(t=>t.page||Infinity))-Math.min(Infinity,...(s.tasks||[]).filter(t=>t.domain===b).map(t=>t.page||Infinity)));
             const groupedHtml = domOrder.map(dom => {
-                const list = (s.tasks || []).map((t, idx) => ({ t, idx })).filter(({ t }) => (DOMAIN_META[t.domain] ? t.domain : 'Lain') === dom);
+                const list = (s.tasks || []).map((t, idx) => ({ t, idx })).filter(({ t }) => (DOMAIN_META[t.domain] ? t.domain : 'Lain') === dom).sort((a,b)=>(a.t.page||Infinity)-(b.t.page||Infinity));
                 if (!list.length) return '';
                 const domTaskPts = dom === 'Lain' ? w.LainTasksOnly : w[dom];
                 return `<div class="rounded-xl border ${DOMAIN_META[dom].soft} p-3.5">
@@ -3883,6 +3879,7 @@
                             return `<div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-white/90 px-2.5 py-2 rounded-lg border border-black/5 text-xs">
                                 <div class="min-w-0 flex-1">
                                     <div class="font-semibold text-slate-800">${escapeHtml(t.title)}</div>
+                                    ${t.actualRole ? `<div class="text-[11px] text-slate-700">Jawatan: ${escapeHtml(t.actualRole)}</div>` : ""}
                                     <div class="text-[10px] text-slate-500">
                                         Tahap ${t.tier}: ${escapeHtml(ti.label)}${hasCustom ? ' (Mata Khas)' : ''}${t.page ? ` • M/S ${t.page}` : ' • Tiada no. M/S'}
                                     </div>
