@@ -841,6 +841,7 @@
                             <select id="merge-drop-select" class="w-full px-2.5 py-2 rounded-xl border border-slate-300 bg-slate-50 font-semibold"></select>
                         </div>
                     </div>
+                    <button type="button" onclick="autoMergeCurrentStaff()" class="px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs font-extrabold cursor-pointer">Auto Gabung Semua</button>
                     <button type="button" onclick="confirmMergeStaff()" class="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-extrabold cursor-pointer">Gabungkan Tugasan</button>
                 </div>
 
@@ -2107,7 +2108,7 @@
             const [g,f='']=a.split('|').map(identityCanon), [h,k='']=b.split('|').map(identityCanon);
             const gd=identityDistance(g,h), fd=identityDistance(f,k);
             const gn=g===h || (Math.min(g.length,h.length)>=7 && gd<=1 && g.split(' ').length===h.split(' ').length);
-            const fn=!!f&&!!k&&(f===k || (Math.min(f.length,k.length)>=5 && fd<=1 && f.split(' ').length===k.split(' ').length));
+            const fn=!!f&&!!k&&(f===k || (Math.min(f.length,k.length)>=4 && fd<=1 && f.split(' ').length===k.split(' ').length));
             return {auto:gn&&fn&&(g===h||f===k), review:gn&&(!!f&&!!k||g.split(' ').length>=2), score:Math.round(70*(1-gd/Math.max(g.length,h.length,1))+30*(1-fd/Math.max(f.length,k.length,1))), conflict:!!f&&!!k&&!fn};
         }
         function identityAliasStorageKey() {
@@ -2421,7 +2422,8 @@
             });
 
             // Bersihkan medan dalaman & buang calon tidak sah jika terlalu ramai hingar
-            let finalList = staffList.map(r => {
+            let finalList = autoMergeIdentities(staffList).staff.map(r => {
+                r.rosterVerified = Boolean(r._rosterVerified || r.rosterVerified);
                 delete r._key;
                 delete r._rosterVerified;
                 delete r._seenTaskKeys;
@@ -2438,6 +2440,43 @@
         }
 
         // Kesan pasangan nama yang mungkin pendua untuk semakan pantas di Urus Data
+        // V7: merge only mutually unique, compatible identity pairs.
+        function autoMergeIdentities(list) {
+            const match=(a,b)=> {
+                const x=buildNameKey(a.name), y=buildNameKey(b.name);
+                if(!x||!y)return false;
+                if(a.category==='AKP' !== (b.category==='AKP'))return false;
+                if(x===y)return true;
+                const [g,f='']=x.split('|').map(identityCanon),[h,k='']=y.split('|').map(identityCanon);
+                if(!f||!k)return false;
+                return identityCompare(x,y).auto || (g===h && Math.min(g.length,h.length)>=5 && Math.min(f.length,k.length)>=4 && f.split(' ').length===k.split(' ').length && identityDistance(f,k)<=1);
+            };
+            const neighbors=list.map((a,i)=>list.map((b,j)=>i!==j&&match(a,b)?j:-1).filter(j=>j>=0));
+            const removed=new Set(), redirects=new Map();
+            for(let i=0;i<list.length;i++) {
+                if(neighbors[i].length!==1)continue;
+                const j=neighbors[i][0]; if(j<=i||neighbors[j].length!==1||neighbors[j][0]!==i)continue;
+                const a=list[i],b=list[j];
+                const rank=r=>[Number(!!r._rosterVerified||!!r.rosterVerified),Number(!!r.grade&&r.grade!=='—'),(r.tasks||[]).length];
+                const ar=rank(a),br=rank(b); const diff=ar.map((v,n)=>v-br[n]).find(v=>v!==0)||0;
+                const k=diff>=0?a:b,d=k===a?b:a;
+                const seen=new Set(); k.tasks=[...(k.tasks||[]),...(d.tasks||[])].filter(t=>{const key=JSON.stringify([t.title,t.domain,t.tier,t.page,t.evidence,t.customPoints]);if(seen.has(key))return false;seen.add(key);return true;});
+                k.nameReferences=[...(k.nameReferences||[]),...(d.nameReferences||[])];
+                k.isClassTeacher=!!(k.isClassTeacher||d.isClassTeacher);
+                for(const f of ['dutyWeeks','teachingPeriods'])k[f]=Math.max(Number(k[f])||0,Number(d[f])||0);
+                for(const f of ['grade','house','role'])if(!k[f]||k[f]==='—')k[f]=d[f];
+                k.rosterVerified=!!(k.rosterVerified||k._rosterVerified||d.rosterVerified||d._rosterVerified);
+                removed.add(d); redirects.set(d.id,k.id);
+            }
+            return {staff:list.filter(r=>!removed.has(r)),count:removed.size,redirects};
+        }
+        function autoMergeCurrentStaff(){
+            const result=autoMergeIdentities(state.staff);
+            if(!result.count){showToast('Tiada pasangan unik yang selamat digabungkan.','info');return;}
+            state.staff=result.staff;
+            if(result.redirects.has(state.editingStaffId))state.editingStaffId=result.redirects.get(state.editingStaffId);
+            saveWorkspaceLocal();updateChrome();renderManageView();showToast(result.count+' rekod pendua digabungkan.','success');
+        }
         function detectPossibleDuplicates() {
             const entries=state.staff.map(s=>({id:s.id,name:s.name,key:buildNameKey(s.name),taskCount:(s.tasks||[]).length}));
             const pairs=[];
@@ -4595,7 +4634,7 @@
             if (dupBanner) {
                 if (dups.length) {
                     dupBanner.classList.remove('hidden');
-                    dupBanner.innerHTML = `<div class="font-extrabold">SmartMerge V6 — pilih pasangan, semak nama rasmi sebelum gabung:</div>` +
+                    dupBanner.innerHTML = `<div class="font-extrabold">SmartMerge V7 — pilih pasangan, semak nama rasmi sebelum gabung:</div>` +
                         dups.map(p => `<button type="button" onclick="pickMergePair('${escapeHtml(p.keep.id)}','${escapeHtml(p.drop.id)}')" class="block w-full text-left px-2 py-1 rounded-lg bg-white hover:bg-amber-100 border border-amber-200 cursor-pointer">
                             Simpan <b>${escapeHtml(p.keep.name)}</b> ← Gabung <b>${escapeHtml(p.drop.name)}</b> <span>• ${p.score}% persamaan ${p.conflict ? "• Nama ayah berbeza — semak" : ""}</span>
                         </button>`).join('');
