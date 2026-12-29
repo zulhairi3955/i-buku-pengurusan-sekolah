@@ -644,6 +644,10 @@
                         </div>
                     </div>
 
+                    <div class="flex flex-wrap gap-2 items-center bg-white rounded-xl border p-3">
+                    <button type="button" onclick="autoMergeCurrentStaff()" class="px-4 py-2 rounded-xl bg-emerald-600 text-white font-bold">Auto Gabung Semua</button>
+                    <button type="button" onclick="rescanWeightV8()" class="px-4 py-2 rounded-xl bg-blue-700 text-white font-bold">Imbas Semula Pemberatan</button>
+                    <div id="v8-koko-audit" class="w-full text-xs text-amber-800"></div></div>
                     <!-- Kad KPI -->
                     <div id="weight-kpi-grid" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3"></div>
 
@@ -1993,6 +1997,8 @@
         function buildNameKey(rawName) {
             const norm = normalizePatronymicTokens(rawName)
                 .replace(HONORIFIC_RX, '')
+                .replace(/^[\s(（]+|[)）\s]+$/g, "")
+                .replace(/\s*\([^)]*\)?$/g, "")
                 .toLowerCase()
                 .replace(/\b(bin|binti|a\/l|a\/p|s\/o|d\/o|anak)\b/g, '|')
                 .replace(/[^a-z|\s]/g, '')
@@ -2017,7 +2023,7 @@
 
         // Bersihkan satu calon nama daripada nombor bil, gelaran, jawatan, gred, telefon & nota kurungan
         function cleanRawNameCell(rawText) {
-            let s = normalizePatronymicTokens(rawText);
+            let s = normalizePatronymicTokens(rawText).replace(/^[\s(（]+|[)）\s]+$/g, "");
             let roleHint = '';
 
             // Simpan nota kurungan sebagai petunjuk jawatan (cth: "(Ketua)", "(Pengetua)")
@@ -2422,6 +2428,7 @@
             });
 
             // Bersihkan medan dalaman & buang calon tidak sah jika terlalu ramai hingar
+            deepKokoScan(staffList, linesByPage);
             let finalList = autoMergeIdentities(staffList).staff.map(r => {
                 r.rosterVerified = Boolean(r._rosterVerified || r.rosterVerified);
                 delete r._key;
@@ -2470,12 +2477,55 @@
             }
             return {staff:list.filter(r=>!removed.has(r)),count:removed.size,redirects};
         }
+        function deepKokoScan(staff, pages) {
+            const norm = x => normalizePatronymicTokens(x).toLowerCase().replace(/[^a-z0-9]+/g,' ').trim().split(' ').map(normalizeFirstTokenVariant).join(' ');
+            const aliases = new Map();
+            for(const st of staff) {
+                if(st.category==='AKP') continue;
+                const full=norm(st.name), given=norm(buildNameKey(st.name).split('|')[0]);
+                for(const a of new Set([full, given.split(' ').length>=2?given:''])) if(a.length>=6){if(!aliases.has(a))aliases.set(a,[]);aliases.get(a).push(st);}
+            }
+            let section='', active=false, unit='', role='';
+            let added=0;
+            const group=/\b(UNIT BERUNIFORM|BADAN BERUNIFORM|KELAB(?: DAN PERSATUAN)?|PERSATUAN|SUKAN DAN PERMAINAN|RUMAH SUKAN|KRS|KADET REMAJA SEKOLAH|PENGAKAP|BSMM|BULAN SABIT MERAH|PUTERI ISLAM|PANDU PUTERI|BOLA SEPAK|BOLA JARING|BOLA KERANJANG|BOLA TAMPAR|BADMINTON|CATUR|PING PONG|SEPAK TAKRAW|OLAHRAGA)\b/i;
+            pages.forEach((lines,pi)=>{
+                for(let li=0;li<lines.length;li++){
+                    const raw=String(lines[li]||''), line=raw.replace(/\|/g,' ').trim(), n=' '+norm(line)+' ';
+                    if(!line)continue;
+                    if(/^(?:BAB\s*\d+\s*[-:]?\s*)?PENGURUSAN\s+(?:KURIKULUM|HEM|HAL EHWAL MURID|PENTADBIRAN)\b/i.test(line)){active=false;section=unit=role='';continue;}
+                    if(/^(?:BAB\s*\d+\s*[-:]?\s*)?PENGURUSAN\s+KOKURIKULUM\b/i.test(line)){active=true;section=unit=role='';continue;}
+                    const hits=new Set();
+                    for(const [a,ss] of aliases)if(ss.length===1&&n.includes(' '+a+' '))hits.add(ss[0]);
+                    if(!hits.size && line.length<100 && group.test(line) && !/\b(BIN|BINTI|A\/L|A\/P)\b/i.test(line)){
+                        if(/^(?:SENARAI\s+)?(?:UNIT BERUNIFORM|BADAN BERUNIFORM|KELAB DAN PERSATUAN|SUKAN DAN PERMAINAN|RUMAH SUKAN)\s*$/i.test(line)){section=line;unit='';}else{unit=line;}
+                        active=true;role='';continue;
+                    }
+                    if(!active || !unit || /\b(DISEDIAKAN OLEH|DISEMAK OLEH|DISAHKAN OLEH|TANDATANGAN|SENARAI NAMA GURU)\b/i.test(line))continue;
+                    const explicit=line.match(/\b(GURU PENASIHAT|PENASIHAT|KETUA|SETIAUSAHA|BENDAHARI|AJK|JURULATIH|PENYELARAS)\b/i);
+                    if(explicit)role=explicit[0];
+                    for(const st of hits){
+                        const ref=(st.nameReferences||[]).find(r=>r.page===pi+1&&r.line===li+1);
+                        if(ref && /Tandatangan|Senarai \/ profil/.test(ref.status))continue;
+                        const key=norm(unit);
+                        if((st.tasks||[]).some(t=>t.domain==='Kokurikulum'&&(norm(t.title).includes(key)|| (t.page===pi+1&&norm(t.evidence)===norm(line)))))continue;
+                        const rt=guessRoleAndTier(role||'Guru Penasihat');
+                        st.tasks.push({id:uid('t'),title:rt.label+' — '+unit,domain:'Kokurikulum',tier:rt.tier,page:pi+1,evidence:line.slice(0,240),auto:true,deepScan:true});added++;
+                        if(ref){ref.status='Tugas';ref.role=rt.label;}
+                    }
+                }
+            });return added;
+        }
+        function rescanWeightV8(){
+            const pages=state.pdfLinesIndex;
+            if(!Array.isArray(pages)||!pages.length){showToast('Muat naik PDF dahulu untuk imbas semula.','info');return;}
+            const count=deepKokoScan(state.staff,pages);autoMergeCurrentStaff();saveWorkspaceLocal();updateChrome();renderWeightModule();showToast(count+' tugas kokurikulum tambahan dikesan.','success');
+        }
         function autoMergeCurrentStaff(){
             const result=autoMergeIdentities(state.staff);
             if(!result.count){showToast('Tiada pasangan unik yang selamat digabungkan.','info');return;}
             state.staff=result.staff;
             if(result.redirects.has(state.editingStaffId))state.editingStaffId=result.redirects.get(state.editingStaffId);
-            saveWorkspaceLocal();updateChrome();renderManageView();showToast(result.count+' rekod pendua digabungkan.','success');
+            saveWorkspaceLocal();updateChrome();renderManageView();renderWeightModule();showToast(result.count+' rekod pendua digabungkan.','success');
         }
         function detectPossibleDuplicates() {
             const entries=state.staff.map(s=>({id:s.id,name:s.name,key:buildNameKey(s.name),taskCount:(s.tasks||[]).length}));
@@ -3964,6 +4014,8 @@
         }
 
         function renderWeightDashboard() {
+            const audit=document.getElementById('v8-koko-audit');
+            if(audit){const missing=state.staff.filter(x=>x.category==='Guru'&&calcStaffWeight(x).Kokurikulum===0);audit.textContent='Guru tanpa mata Koko: '+missing.length+(missing.length?' — '+missing.map(x=>x.name).join(', '):'');}
             const scope = document.getElementById('weight-scope-select')?.value || 'Guru';
             const stats = computeCohortStats(scope);
             const balPct = stats.count ? Math.round((stats.statusCounts.Seimbang / stats.count) * 100) : 0;
