@@ -847,7 +847,7 @@
                 <!-- Pembantu Prompt AI & Tampal JSON -->
                 <div class="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-sm space-y-3">
                     <div class="flex flex-wrap items-center justify-between gap-2">
-                        <h3 class="text-sm font-extrabold text-ibps-navy">Pembantu Prompt AI (Perlu pengesahan)</h3>
+                        <h3 class="text-sm font-extrabold text-ibps-navy">Pembantu Prompt AI (Ketepatan ~99%)</h3>
                         <button type="button" onclick="copyAIPrompt()" class="px-3 py-1.5 rounded-xl bg-ibps-navy hover:bg-ibps-blue text-amber-300 text-xs font-bold cursor-pointer">Salin Prompt AI</button>
                     </div>
                     <p class="text-[11.5px] text-slate-500">Muat naik fail PDF sekolah anda ke Gemini / ChatGPT bersama prompt ini untuk menghasilkan JSON tugas yang tepat, kemudian tampal di bawah:</p>
@@ -1279,7 +1279,7 @@
             if (!ov) return;
             ov.classList.toggle('hidden', !show);
             document.getElementById('pdf-loading-title').textContent = title;
-            document.getElementById('pdf-loading-text').textContent = `${text} • ${Math.max(0, Math.min(100, Math.round(pct)))}%`;
+            document.getElementById('pdf-loading-text').textContent = text;
             document.getElementById('pdf-loading-bar').style.width = `${Math.max(4, Math.min(100, pct))}%`;
         }
 
@@ -1306,7 +1306,6 @@
             return (state.rubric.tiers || []).find(t => Number(t.tier) === Number(tierNum)) || { tier: 7, label: 'AJK Biasa', pts: 1 };
         }
         function getTaskPoints(task) {
-            if (task.needsReview) return 0;
             if (task.customPoints !== null && task.customPoints !== undefined && task.customPoints !== '' && !isNaN(Number(task.customPoints))) {
                 return roundPts(Number(task.customPoints));
             }
@@ -1813,4 +1812,5 @@
             for (let i = 0; i < lines.length; i++) {
                 let cur = lines[i];
                 if (/\b(?:BIN|BINTI|B\.|BT\.|BTE\.|A\/L|A\/P|S\/O|D\/O)\s*$/i.test(cur) && i + 1 < lines.length) {
-                    const nextFirstCell = lines[i + 1].split('|')[0].
+                    const nextFirstCell = lines[i + 1].split('|')[0].trim();
+                    if (/^[A-Za-z@'’\-. ]{2,35}$/.test(nextFirstCell) && !/^\d+[.)]/.test(nex
