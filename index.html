@@ -2094,53 +2094,37 @@
         }
 
         // Padanan nama selamat kepada rekod warga sedia ada (menggabung singkatan hanya jika tidak kabur!)
+        function identityCanon(v) { return (v || '').split(' ').map(normalizeFirstTokenVariant).join(' '); }
+        function identityDistance(a,b) {
+            const d = Array.from({length:a.length+1},(_,i)=>[i]);
+            for(let j=0;j<=b.length;j++) d[0][j]=j;
+            for(let i=1;i<=a.length;i++) for(let j=1;j<=b.length;j++) {
+                d[i][j]=Math.min(d[i-1][j]+1,d[i][j-1]+1,d[i-1][j-1]+(a[i-1]!==b[j-1]));
+                if(i>1&&j>1&&a[i-1]===b[j-2]&&a[i-2]===b[j-1]) d[i][j]=Math.min(d[i][j],d[i-2][j-2]+1);
+            } return d[a.length][b.length];
+        }
+        function identityCompare(a,b) {
+            const [g,f='']=a.split('|').map(identityCanon), [h,k='']=b.split('|').map(identityCanon);
+            const gd=identityDistance(g,h), fd=identityDistance(f,k);
+            const gn=g===h || (Math.min(g.length,h.length)>=7 && gd<=1 && g.split(' ').length===h.split(' ').length);
+            const fn=!!f&&!!k&&(f===k || (Math.min(f.length,k.length)>=5 && fd<=1 && f.split(' ').length===k.split(' ').length));
+            return {auto:gn&&fn&&(g===h||f===k), review:gn&&(!!f&&!!k||g.split(' ').length>=2), score:Math.round(70*(1-gd/Math.max(g.length,h.length,1))+30*(1-fd/Math.max(f.length,k.length,1))), conflict:!!f&&!!k&&!fn};
+        }
+        function identityAliasStorageKey() {
+            const code=(state.meta.schoolCode||'').trim().toUpperCase();
+            const name=(state.meta.schoolName||'').trim().toLowerCase();
+            return code ? 'ibps_identity_v6:'+code : name ? 'ibps_identity_v6:name:'+name : null;
+        }
+        function identityAliases() { try { const k=identityAliasStorageKey(); return k ? JSON.parse(localStorage.getItem(k)||'{}')||{} : {}; } catch(e){return {};} }
+        function rememberIdentityAlias(from,to) { try { const k=identityAliasStorageKey(); if(!k)return; const a=identityAliases(); for(const x of Object.keys(a)) if(a[x]===from)a[x]=to; a[from]=to; localStorage.setItem(k,JSON.stringify(a)); } catch(e){} }
         function resolveExistingStaffRecord(candidateName, staffList) {
-            const key = buildNameKey(candidateName);
-            const [candGiven, candFather] = key.split('|');
-
-            // 1. Padanan tepat
-            let exact = staffList.find(s => s._key === key);
-            if (exact) return exact;
-
-            if (!candFather) {
-                const hits = staffList.filter(s => s._rosterVerified && s._key.split('|')[0] === candGiven && candGiven.split(' ').length >= 2);
-                return hits.length === 1 ? hits[0] : null;
-            }
-            const canon = v => v.split(' ').map(normalizeFirstTokenVariant).join(' ');
-            const oneEdit = (a,b) => { if (Math.abs(a.length-b.length)>1) return false; let i=0,j=0,n=0; while(i<a.length && j<b.length){if(a[i]===b[j]){i++;j++;continue;} if(++n>1)return false; if(a.length>=b.length)i++; if(b.length>=a.length)j++;} return n+(a.length-i)+(b.length-j)<=1; };
-            const near = staffList.filter(s => { const [g,f]=s._key.split('|'); return f && canon(f)===canon(candFather) && Math.min(g.length,candGiven.length)>=7 && g.split(' ').length===candGiven.split(' ').length && oneEdit(canon(g),canon(candGiven)); });
-            if (near.length===1) return near[0];
-
-            // 2. Padanan varian ejaan (cth: Mohd vs Muhammad) dengan nama bapa SAMA TEPAT & unik
-            const candGToks = candGiven.split(' ').filter(Boolean);
-            const candFToks = candFather.split(' ').filter(Boolean);
-            const candGV = candGToks.map(normalizeFirstTokenVariant).join(' ');
-            const candFV = candFToks.map(normalizeFirstTokenVariant).join(' ');
-
-            const variantHits = staffList.filter(s => {
-                if (!s._key.includes('|')) return false;
-                const [g, f] = s._key.split('|');
-                const gV = g.split(' ').filter(Boolean).map(normalizeFirstTokenVariant).join(' ');
-                const fV = f.split(' ').filter(Boolean).map(normalizeFirstTokenVariant).join(' ');
-                return gV === candGV && fV === candFV;
-            });
-            if (variantHits.length === 1) return variantHits[0];
-
-            // 3. Padanan subset nama sendiri (cth: "Huda binti Zulkarnain" -> "Nurul Huda binti Zulkarnain")
-            //    Hanya jika nama bapa SAMA TEPAT dan hanya SATU orang dalam senarai sepadan!
-            if (candFather.length >= 4 && candGToks.length >= 1) {
-                const subsetHits = staffList.filter(s => {
-                    if (!s._key.includes('|')) return false;
-                    const [g, f] = s._key.split('|');
-                    if (f !== candFather) return false;
-                    const sToks = g.split(' ').filter(Boolean);
-                    const shorter = candGToks.length <= sToks.length ? candGToks : sToks;
-                    const longer = candGToks.length <= sToks.length ? sToks : candGToks;
-                    return shorter.every(t => t.length >= 4 && longer.includes(t));
-                });
-                if (subsetHits.length === 1) return subsetHits[0];
-            }
-            return null;
+            const key=buildNameKey(candidateName), [g,f]=key.split('|');
+            const exact=staffList.find(s=>s._key===key); if(exact)return exact;
+            const alias=identityAliases()[key];
+            if(alias){const hits=staffList.filter(s=>s._key===alias); if(hits.length===1)return hits[0];}
+            if(!f){const hits=staffList.filter(s=>s._rosterVerified&&identityCanon(s._key.split('|')[0])===identityCanon(g)&&g.split(' ').length>=2);return hits.length===1?hits[0]:null;}
+            const hits=staffList.filter(s=>identityCompare(key,s._key).auto);
+            return hits.length===1?hits[0]:null;
         }
 
         function isSectionHeadingLine(line) {
@@ -2455,28 +2439,15 @@
 
         // Kesan pasangan nama yang mungkin pendua untuk semakan pantas di Urus Data
         function detectPossibleDuplicates() {
-            const pairs = [];
-            const entries = state.staff.map(s => ({ id: s.id, name: s.name, key: buildNameKey(s.name), taskCount: (s.tasks || []).length }));
-            for (let i = 0; i < entries.length; i++) {
-                const a = entries[i];
-                const [ag, af] = a.key.split('|');
-                if (!af || af.length < 3) continue;
-                for (let j = i + 1; j < entries.length; j++) {
-                    const b = entries[j];
-                    const [bg, bf] = b.key.split('|');
-                    if (af !== bf) continue;
-                    const aToks = ag.split(' ').filter(t => t.length >= 3);
-                    const bToks = bg.split(' ').filter(t => t.length >= 3);
-                    const overlap = aToks.some(t => bToks.includes(t)) || (normalizeFirstTokenVariant(aToks[0] || '') === normalizeFirstTokenVariant(bToks[0] || ''));
-                    if (overlap) {
-                        // Cadang simpan nama lebih panjang / lebih banyak tugas
-                        const keep = a.name.length >= b.name.length ? a : b;
-                        const drop = keep === a ? b : a;
-                        pairs.push({ keep, drop });
-                    }
-                }
+            const entries=state.staff.map(s=>({id:s.id,name:s.name,key:buildNameKey(s.name),taskCount:(s.tasks||[]).length}));
+            const pairs=[];
+            for(let i=0;i<entries.length;i++)for(let j=i+1;j<entries.length;j++){
+                const a=entries[i],b=entries[j],m=identityCompare(a.key,b.key);
+                if(!m.review&&!m.auto)continue;
+                const keep=a.name.length>=b.name.length?a:b,drop=keep===a?b:a;
+                pairs.push({keep,drop,score:m.score,conflict:m.conflict});
             }
-            return pairs.slice(0, 6);
+            return pairs.sort((a,b)=>b.score-a.score);
         }
 
         /* =========================================================
@@ -4624,9 +4595,9 @@
             if (dupBanner) {
                 if (dups.length) {
                     dupBanner.classList.remove('hidden');
-                    dupBanner.innerHTML = `<div class="font-extrabold">Cadangan nama hampir sama dikesan (klik untuk pilih):</div>` +
+                    dupBanner.innerHTML = `<div class="font-extrabold">SmartMerge V6 — pilih pasangan, semak nama rasmi sebelum gabung:</div>` +
                         dups.map(p => `<button type="button" onclick="pickMergePair('${escapeHtml(p.keep.id)}','${escapeHtml(p.drop.id)}')" class="block w-full text-left px-2 py-1 rounded-lg bg-white hover:bg-amber-100 border border-amber-200 cursor-pointer">
-                            Simpan <b>${escapeHtml(p.keep.name)}</b> ← Gabung <b>${escapeHtml(p.drop.name)}</b>
+                            Simpan <b>${escapeHtml(p.keep.name)}</b> ← Gabung <b>${escapeHtml(p.drop.name)}</b> <span>• ${p.score}% persamaan ${p.conflict ? "• Nama ayah berbeza — semak" : ""}</span>
                         </button>`).join('');
                 } else {
                     dupBanner.classList.add('hidden');
@@ -4648,7 +4619,10 @@
             const d = state.staff.find(x => x.id === dropId);
             if (!k || !d) return;
             openConfirmModal('Gabungkan Nama Berganda?', `Semua tugas "${d.name}" akan dipindahkan ke "${k.name}" dan rekod pendua akan dibuang.`, () => {
-                k.tasks = [...(k.tasks || []), ...(d.tasks || [])];
+                rememberIdentityAlias(buildNameKey(d.name),buildNameKey(k.name));
+                const merged=[...(k.tasks||[]),...(d.tasks||[])];
+                const seen=new Set();
+                k.tasks=merged.filter(t=>{const key=JSON.stringify([t.title,t.domain,t.tier,t.page,t.evidence,t.points]);if(seen.has(key))return false;seen.add(key);return true;});
                 if (!k.isClassTeacher && d.isClassTeacher) k.isClassTeacher = true;
                 k.dutyWeeks = Math.max(k.dutyWeeks || 0, d.dutyWeeks || 0);
                 state.staff = state.staff.filter(x => x.id !== dropId);
