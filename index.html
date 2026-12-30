@@ -1764,9 +1764,9 @@
 
             const grouped = [];
             for (const it of items) {
-                const tol = Math.max(3.2, it.fontSize * 0.48);
+                const tol = Math.max(3.2, it.fontSize * 0.28);
                 const last = grouped[grouped.length - 1];
-                if (last && Math.abs(it.y - last.y) <= tol && !last.forcedBreak) {
+                if (last && Math.abs(it.y - last.y) <= tol) {
                     last.items.push(it);
                     last.y = (last.y * (last.items.length - 1) + it.y) / last.items.length;
                     if (it.hasEOL) last.forcedBreak = true;
@@ -1981,7 +1981,7 @@
 
         function normalizePatronymicTokens(name) {
             return String(name || '')
-                .replace(/’/g, "'")
+                .replace(/’/g, "'").replace(/\s+NIM\s+/gi, ' BIN ').replace(/\s*@\s*/g, ' @ ')
                 .replace(/\s+/g, ' ')
                 .replace(/\bA\s*\/\s*L\b/gi, 'A/L')
                 .replace(/\bA\s*\/\s*P\b/gi, 'A/P')
@@ -2001,7 +2001,7 @@
                 .replace(/\s*\([^)]*\)?$/g, "")
                 .toLowerCase()
                 .replace(/\b(bin|binti|a\/l|a\/p|s\/o|d\/o|anak)\b/g, '|')
-                .replace(/[^a-z|\s]/g, '')
+                .replace(/@/g, ' ').replace(/[^a-z|\s]/g, '')
                 .replace(/\s+/g, ' ').trim();
             const parts = norm.split('|');
             if (parts.length >= 2) {
@@ -2075,10 +2075,11 @@
         }
 
         function isValidCleanedPersonName(name, requirePatronymic = true) {
-            if (!name || name.length < 6 || name.length > 62) return false;
+            if (!name || name.length < 6 || name.length > 100) return false;
             if (/\d/.test(name)) return false;
             if (NAME_BAD_WORDS.test(name)) return false;
-            const words = name.split(/\s+/).filter(Boolean);
+            if (/^(?:KB|KP|GKMP|GPK|NAMA|ANGGOTA|PENYELIAAN|PENGURUSAN|JAWATAN|BIL|KATEGORI)\b|\b(?:EXCELLENT|PELAKSANA|PDP)\b/i.test(name)) return false;
+            const words = name.split(/\s+/).filter(w=>w && w!=='@');
             if (words.length < (requirePatronymic ? 3 : 2) || words.length > 8) return false;
 
             const hasPat = /\b(BIN|BINTI|A\/L|A\/P|S\/O|D\/O|ANAK)\b/i.test(name);
@@ -2087,6 +2088,7 @@
             if (hasPat) {
                 const m = name.match(/^(.*?)\s+\b(BIN|BINTI|A\/L|A\/P|S\/O|D\/O|ANAK)\b\s+(.*)$/i);
                 if (!m) return false;
+                if (/^(?:KP|KB|GPK|GKMP|GURU|KETUA)\b/i.test(m[3])) return false;
                 const before = m[1].trim();
                 const after = m[3].trim();
                 if (before.length < 2 || after.length < 2) return false;
@@ -2325,11 +2327,11 @@
                     for (const [alias, hits] of aliases) {
                         if (hits.length!==1 || matched.has(hits[0]) || !rowNorm.includes(' '+alias+' ')) continue;
                         const st=hits[0];
-                        rowMatches.push({name:st.name,roleHint:'',isRosterVerified:st._rosterVerified,sourceCell:lineClean});
+                        rowMatches.push({name:st.name,roleHint:'',isRosterVerified:st._rosterVerified,sourceCell:cells.find(c=>(' '+norm(c)+' ').includes(' '+alias+' '))||''});
                         matched.add(st);
                     }
 
-                    const combinedRowRole = rowRoleHints.join(' ').replace(/\s+/g, ' ').trim();
+                    const combinedRowRole = rowRoleHints.filter(h=>roleRx.test(h)).join(' ').replace(/\s+/g, ' ').trim();
                     const hasExplicitRole = /\b(PENGERUSI|TIMBALAN|NAIB|SETIAUSAHA|\bSU\b|S\/U|PEN\.?\s*SU|PENOLONG|PENYELARAS|KETUA|BENDAHARI|JURUAUDIT|PENASIHAT|PEMERIKSA|AUDIT|PELUPUSAN|AJK|AHLI|GURU\s+(?:DATA|MEDIA|PERPUSTAKAAN|PENGAWAS|KELAS|TINGKATAN)|GPK|GKMP|GPM|KAUNSELOR|PEGAWAI\s+ASET|JADUAL\s+WAKTU|PENGETUA|GURU\s+BESAR)\b/i.test(combinedRowRole);
                     if (hasExplicitRole) {
                         lastRoleSnippet = combinedRowRole.slice(0, 65);
@@ -2339,7 +2341,10 @@
                     if (!rowMatches.length) return;
                     const rowSeen = new Set();
                     rowMatches.forEach(rm => {
-                        const rec = getOrCreateStaff(rm.name, `${currentHeading} ${lineClean}`, rm.isRosterVerified, hasGrade);
+                        const rec = getOrCreateStaff(rm.name, rm.sourceCell || rm.name, rm.isRosterVerified, hasGrade);
+                        const ci=cells.indexOf(rm.sourceCell);
+                        const localRoles=cells.map((c,i)=>({c,i})).filter(z=>roleRx.test(z.c)&&!rowMatches.some(m=>m.sourceCell===z.c));
+                        const nearest=localRoles.filter(z=>z.i<ci).sort((a,b)=>b.i-a.i)[0] || (localRoles.length===1 && rowMatches.length===1?localRoles[0]:null);
 
                         if (rowSeen.has(rec.id)) return;
                         rowSeen.add(rec.id);
@@ -2380,11 +2385,12 @@
                         // Tentukan konteks jawatan sebenar bagi guru ini sahaja
                         let effectiveRoleText = (rm.roleHint && roleRx.test(rm.roleHint))
                             ? rm.roleHint
-                            : (hasExplicitRole ? combinedRowRole : (lastRoleAge <= 12 ? lastRoleSnippet : ''));
+                            : (nearest ? nearest.c : '');
 
                         const domain = activeChapterDomain || detectDomainStrict(currentHeading) || 'Lain';
 
-                        if (!effectiveRoleText && roleRx.test(lineClean)) effectiveRoleText = lineClean;
+                        if (!effectiveRoleText && rowMatches.length===1 && roleRx.test(rm.sourceCell||'')) effectiveRoleText = rm.roleHint || '';
+                        if (!effectiveRoleText && localRoles.length) {ref.status='Jawatan row perlu semakan';return;}
                         if (!effectiveRoleText && !currentHeading) return;
                         if (!effectiveRoleText && (hasGrade || isListOnlyPage)) { ref.status='Senarai / profil'; return; }
                         if (!effectiveRoleText && !/\b(JAWATANKUASA|JK|PANITIA|KELAB|PERSATUAN|UNIT|RUMAH|SUKAN|PERMAINAN|KRS|PENGAKAP|BSMM|BOLA|BADMINTON|CATUR)\b/i.test(currentHeading)) return;
@@ -2414,6 +2420,7 @@
                                 domain,
                                 tier: rt.tier,
                                 page: pIdx + 1,
+                                row: lIdx+1,
                                 evidence,
                                 auto: true
                             });
@@ -2443,12 +2450,12 @@
 
         // Kesan pasangan nama yang mungkin pendua untuk semakan pantas di Urus Data
         // V7: merge only mutually unique, compatible identity pairs.
-        function autoMergeIdentities(list) {
+        function autoMergeIdentityPass(list) {
             const match=(a,b)=> {
                 const x=buildNameKey(a.name), y=buildNameKey(b.name);
                 if(!x||!y)return false;
-                if(a.category==='AKP' !== (b.category==='AKP'))return false;
                 if(x===y)return true;
+                if((a.category==='AKP') !== (b.category==='AKP'))return false;
                 const [g,f='']=x.split('|').map(identityCanon),[h,k='']=y.split('|').map(identityCanon);
                 if(!f||!k)return false;
                 return identityCompare(x,y).auto || (g===h && Math.min(g.length,h.length)>=5 && Math.min(f.length,k.length)>=4 && f.split(' ').length===k.split(' ').length && identityDistance(f,k)<=1);
@@ -2456,8 +2463,11 @@
             const neighbors=list.map((a,i)=>list.map((b,j)=>i!==j&&match(a,b)?j:-1).filter(j=>j>=0));
             const removed=new Set(), redirects=new Map();
             for(let i=0;i<list.length;i++) {
-                if(neighbors[i].length!==1)continue;
-                const j=neighbors[i][0]; if(j<=i||neighbors[j].length!==1||neighbors[j][0]!==i)continue;
+                if(removed.has(list[i]))continue;
+                const exact=neighbors[i].find(j=>j>i&&!removed.has(list[j])&&buildNameKey(list[i].name)===buildNameKey(list[j].name));
+                const j=exact!==undefined?exact:neighbors[i][0];
+                if(j===undefined||j<=i||removed.has(list[j]))continue;
+                if(exact===undefined&&(neighbors[i].length!==1||neighbors[j].length!==1||neighbors[j][0]!==i))continue;
                 const a=list[i],b=list[j];
                 const rank=r=>[Number(!!r._rosterVerified||!!r.rosterVerified),Number(!!r.grade&&r.grade!=='—'),(r.tasks||[]).length];
                 const ar=rank(a),br=rank(b); const diff=ar.map((v,n)=>v-br[n]).find(v=>v!==0)||0;
@@ -2468,9 +2478,18 @@
                 for(const f of ['dutyWeeks','teachingPeriods'])k[f]=Math.max(Number(k[f])||0,Number(d[f])||0);
                 for(const f of ['grade','house','role'])if(!k[f]||k[f]==='—')k[f]=d[f];
                 k.rosterVerified=!!(k.rosterVerified||k._rosterVerified||d.rosterVerified||d._rosterVerified);
-                removed.add(d); redirects.set(d.id,k.id);
+                removed.add(d); redirects.set(d.id,k.id); break;
             }
             return {staff:list.filter(r=>!removed.has(r)),count:removed.size,redirects};
+        }
+        function autoMergeIdentities(list) {
+            let staff=list, count=0; const redirects=new Map();
+            for(let n=0;n<list.length;n++) {
+                const r=autoMergeIdentityPass(staff); if(!r.count)break;
+                staff=r.staff; count+=r.count;
+                for(const [a,b] of r.redirects){for(const [x,y] of redirects)if(y===a)redirects.set(x,b);redirects.set(a,b);}
+            }
+            return {staff,count,redirects};
         }
         function deepKokoScan(staff, pages) {
             const norm = x => normalizePatronymicTokens(x).toLowerCase().replace(/[^a-z0-9]+/g,' ').trim().split(' ').map(normalizeFirstTokenVariant).join(' ');
@@ -2513,7 +2532,7 @@
         function rescanWeightV8(){
             const pages=state.pdfLinesIndex;
             if(!Array.isArray(pages)||!pages.length){showToast('Muat naik PDF dahulu untuk imbas semula.','info');return;}
-            if(!confirm('Imbas semula PDF? Pembetulan manual mungkin hilang.'))return; state.staff=parseStaffAndTasksFromPages(state.pdfRawTextIndex,pages);saveWorkspaceLocal();updateChrome();renderWeightModule();showToast('Imbasan semula V9 selesai.','success');
+            if(!confirm('Imbas semula PDF? Pembetulan manual mungkin hilang.'))return; state.staff=parseStaffAndTasksFromPages(state.pdfRawTextIndex,pages);saveWorkspaceLocal();updateChrome();renderWeightModule();showToast('Imbasan semula V10 selesai.','success');
         }
         function autoMergeCurrentStaff(){
             const result=autoMergeIdentities(state.staff);
